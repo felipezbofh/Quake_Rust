@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=librequake-rs
+Comment=GPU-offloaded cross-platform Quake runtime (LibreQuake + mc_q30th_jam)
+Exec=librequake-rs
+Icon=librequake-rs
+Terminal=false
+Categories=Game;ActionGame;

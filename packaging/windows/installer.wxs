@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="librequake-rs"
+      Manufacturer="librequake-rs contributors"
+      Version="$(var.Version)"
+      UpgradeCode="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C02"
+      Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of librequake-rs is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon.ico" SourceFile="$(var.StageDir)\librequake-rs.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="librequake-rs">
+        <Directory Id="SCRIPTSFOLDER" Name="scripts" />
+        <Directory Id="ASSETSFOLDER" Name="assets">
+          <Directory Id="LQBASEFOLDER" Name="librequake">
+            <Directory Id="LQID1FOLDER" Name="id1">
+              <Directory Id="LQMUSICFOLDER" Name="music" />
+              <Directory Id="LQLICENSESFOLDER" Name="licenses" />
+            </Directory>
+          </Directory>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="librequake-rs" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="MainExecutable" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C03">
+        <File Id="ExeFile" Source="$(var.StageDir)\librequake-rs.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="AppIconFile" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C04">
+        <File Id="IconFile" Source="$(var.StageDir)\librequake-rs.ico" KeyPath="yes" />
+      </Component>
+      <Component Id="DocsReadme" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C05">
+        <File Id="ReadmeFile" Source="$(var.StageDir)\README.md" KeyPath="yes" />
+      </Component>
+      <Component Id="DocsLicense" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C06">
+        <File Id="LicenseFile" Source="$(var.StageDir)\LICENSE" KeyPath="yes" />
+      </Component>
+      <Component Id="DocsNotices" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C07">
+        <File Id="NoticesFile" Source="$(var.StageDir)\THIRD_PARTY_NOTICES.md" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="ScriptComponents" Directory="SCRIPTSFOLDER">
+      <Component Id="FetchAssetsScript" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C08">
+        <File Id="FetchPs1" Source="$(var.StageDir)\scripts\fetch_assets.ps1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="ShortcutComponents" Directory="ApplicationProgramsFolder">
+      <Component Id="ApplicationShortcut" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C09">
+        <Shortcut
+            Id="StartMenuShortcut"
+            Name="librequake-rs"
+            Description="GPU-offloaded cross-platform Quake runtime"
+            Target="[INSTALLFOLDER]librequake-rs.exe"
+            WorkingDirectory="INSTALLFOLDER"
+            Icon="AppIcon.ico" />
+        <RemoveFolder Id="CleanUpShortCut" On="uninstall" />
+        <RegistryValue
+            Root="HKCU"
+            Key="Software\librequake-rs"
+            Name="installed"
+            Type="integer"
+            Value="1"
+            KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="LibreQuakeAssets">
+      <Component Id="LqPak0" Directory="LQID1FOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C10">
+        <File Id="LqPak0File" Source="$(var.StageDir)\assets\librequake\id1\pak0.pak" KeyPath="yes" />
+      </Component>
+      <Component Id="LqPak1" Directory="LQID1FOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C11">
+        <File Id="LqPak1File" Source="$(var.StageDir)\assets\librequake\id1\pak1.pak" KeyPath="yes" />
+      </Component>
+      <Component Id="LqTrack02" Directory="LQMUSICFOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C12">
+        <File Id="LqTrack02File" Source="$(var.StageDir)\assets\librequake\id1\music\track02.ogg" KeyPath="yes" />
+      </Component>
+      <Component Id="LqTrack03" Directory="LQMUSICFOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C13">
+        <File Id="LqTrack03File" Source="$(var.StageDir)\assets\librequake\id1\music\track03.ogg" KeyPath="yes" />
+      </Component>
+      <Component Id="LqTrack04" Directory="LQMUSICFOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C14">
+        <File Id="LqTrack04File" Source="$(var.StageDir)\assets\librequake\id1\music\track04.ogg" KeyPath="yes" />
+      </Component>
+      <Component Id="LqTrack05" Directory="LQMUSICFOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C15">
+        <File Id="LqTrack05File" Source="$(var.StageDir)\assets\librequake\id1\music\track05.ogg" KeyPath="yes" />
+      </Component>
+      <Component Id="LqTrack06" Directory="LQMUSICFOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C16">
+        <File Id="LqTrack06File" Source="$(var.StageDir)\assets\librequake\id1\music\track06.ogg" KeyPath="yes" />
+      </Component>
+      <Component Id="LqTrack07" Directory="LQMUSICFOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C17">
+        <File Id="LqTrack07File" Source="$(var.StageDir)\assets\librequake\id1\music\track07.ogg" KeyPath="yes" />
+      </Component>
+      <Component Id="LqTrack08" Directory="LQMUSICFOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C18">
+        <File Id="LqTrack08File" Source="$(var.StageDir)\assets\librequake\id1\music\track08.ogg" KeyPath="yes" />
+      </Component>
+      <Component Id="LqTrack09" Directory="LQMUSICFOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C19">
+        <File Id="LqTrack09File" Source="$(var.StageDir)\assets\librequake\id1\music\track09.ogg" KeyPath="yes" />
+      </Component>
+      <Component Id="LqTrack10" Directory="LQMUSICFOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C1A">
+        <File Id="LqTrack10File" Source="$(var.StageDir)\assets\librequake\id1\music\track10.ogg" KeyPath="yes" />
+      </Component>
+      <Component Id="LqTrack11" Directory="LQMUSICFOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C1B">
+        <File Id="LqTrack11File" Source="$(var.StageDir)\assets\librequake\id1\music\track11.ogg" KeyPath="yes" />
+      </Component>
+      <Component Id="LqLicReadme" Directory="LQLICENSESFOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C1C">
+        <File Id="LqLicReadmeFile" Source="$(var.StageDir)\assets\librequake\id1\licenses\README-IMPORTANT-LICENCE-INFO" KeyPath="yes" />
+      </Component>
+      <Component Id="LqLicLq" Directory="LQLICENSESFOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C1D">
+        <File Id="LqLicLqFile" Source="$(var.StageDir)\assets\librequake\id1\licenses\LIBREQUAKE-COPYING" KeyPath="yes" />
+      </Component>
+      <Component Id="LqLicFd" Directory="LQLICENSESFOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C1E">
+        <File Id="LqLicFdFile" Source="$(var.StageDir)\assets\librequake\id1\licenses\FREEDOOM-COPYING.adoc" KeyPath="yes" />
+      </Component>
+      <Component Id="LqLicBl" Directory="LQLICENSESFOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C1F">
+        <File Id="LqLicBlFile" Source="$(var.StageDir)\assets\librequake\id1\licenses\BLASPHEMER-COPYING.md" KeyPath="yes" />
+      </Component>
+      <Component Id="LqLicProgs" Directory="LQLICENSESFOLDER" Guid="8E9B7D1A-4C2E-4A31-9F2C-1A7D6B5E3C20">
+        <File Id="LqLicProgsFile" Source="$(var.StageDir)\assets\librequake\id1\licenses\PROGS-COPYING" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="MainFeature" Title="librequake-rs" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+      <ComponentGroupRef Id="ScriptComponents" />
+      <ComponentGroupRef Id="ShortcutComponents" />
+      <ComponentGroupRef Id="LibreQuakeAssets" />
+    </Feature>
+  </Package>
+</Wix>

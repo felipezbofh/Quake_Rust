@@ -1,0 +1,18 @@
+                    GNU GENERAL PUBLIC LICENSE
+                       Version 2, June 1991
+
+This project (`librequake-rs`) is distributed under the GNU General Public License,
+version 2 or (at your option) any later version (GPL-2.0-or-later), consistent
+with classic Quake engine and LibreQuake runtime licensing.
+
+Full text: https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt
+
+Third-party assets and map packs are NOT bundled in source control and retain
+their own respective licenses:
+- LibreQuake `v0.10-beta` (BSD-3-Clause assets / GPL-2.0-or-later QuakeC)
+- Quake Mirrored v1.1 (2006 GPL-2.0 `.map` sources; compiled BSPs embed id Software textures)
+- Map-Center Quake Retrojam 3 (Mixed per-author CC-BY-4.0 / intact-package-only terms)
+- Map-Center Quake 30th Anniversary Jam (GPL-2.0 `progs.dat` / mixed per-author map terms)
+
+See `THIRD_PARTY_NOTICES.md` for full author credits, licenses, pinned URLs, and
+SHA-256 checksums.

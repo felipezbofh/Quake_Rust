@@ -1,0 +1,455 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. 0.1.0)"
+        required: false
+        default: "0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - name: Compute release tag & version
+        id: ver
+        shell: bash
+        run: |
+          RAW_TAG="${{ github.event_name == 'workflow_dispatch' && (inputs.tag || '0.1.0') || github.ref_name }}"
+          CLEAN_VER="${RAW_TAG#v}"
+          echo "tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
+          echo "Release tag=${RAW_TAG}, version=${CLEAN_VER}"
+
+  fetch-librequake:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download & extract LibreQuake v0.10-beta runtime subset
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o lite.zip "https://github.com/lavenderdotpet/LibreQuake/releases/download/v0.10-beta/lite.zip"
+          mkdir -p lq-raw lq-stage/id1/music lq-stage/id1/licenses
+          unzip -qo lite.zip -d lq-raw
+          SRC="$(find lq-raw -type f -name 'pak0.pak' -exec dirname {} \; | head -n 1)"
+          test -n "${SRC}"
+          cp "${SRC}/pak0.pak" "${SRC}/pak1.pak" lq-stage/id1/
+          cp "${SRC}/music/"track*.ogg lq-stage/id1/music/
+          cp "${SRC}/docs/README-IMPORTANT-LICENCE-INFO" lq-stage/id1/licenses/README-IMPORTANT-LICENCE-INFO
+          cp "${SRC}/docs/librequake-docs/copying" lq-stage/id1/licenses/LIBREQUAKE-COPYING
+          cp "${SRC}/docs/freedoom-docs/COPYING.adoc" lq-stage/id1/licenses/FREEDOOM-COPYING.adoc
+          cp "${SRC}/docs/blasphemer-docs/COPYING.md" lq-stage/id1/licenses/BLASPHEMER-COPYING.md
+          cp "${SRC}/docs/misc-docs/COPYING" lq-stage/id1/licenses/PROGS-COPYING
+          for f in pak0.pak pak1.pak \
+            music/track02.ogg music/track03.ogg music/track04.ogg music/track05.ogg music/track06.ogg \
+            music/track07.ogg music/track08.ogg music/track09.ogg music/track10.ogg music/track11.ogg \
+            licenses/README-IMPORTANT-LICENCE-INFO licenses/LIBREQUAKE-COPYING \
+            licenses/FREEDOOM-COPYING.adoc licenses/BLASPHEMER-COPYING.md licenses/PROGS-COPYING; do
+            test -s "lq-stage/id1/${f}"
+          done
+          du -sh lq-stage
+      - name: Upload LibreQuake runtime bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: librequake-base
+          path: lq-stage
+          retention-days: 1
+
+  package-windows:
+    needs: [meta, fetch-librequake]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Build release binary (Windows x86_64)
+        run: cargo build --release --bin librequake-rs --target x86_64-pc-windows-msvc
+      - name: Download bundled LibreQuake assets
+        uses: actions/download-artifact@v4
+        with:
+          name: librequake-base
+          path: stage\assets\librequake
+      - name: Stage Windows files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path stage\scripts, dist | Out-Null
+          Copy-Item target\x86_64-pc-windows-msvc\release\librequake-rs.exe stage\
+          Copy-Item assets\icons\librequake-rs.ico stage\
+          Copy-Item scripts\fetch_assets.ps1 stage\scripts\
+          Copy-Item README.md, LICENSE, THIRD_PARTY_NOTICES.md stage\
+      - name: Build EXE installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $defaultPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $defaultPath) {
+              $isccExe = $defaultPath
+            } else {
+              choco install innosetup -y --no-progress
+              $isccExe = $defaultPath
+            }
+          } else {
+            $isccExe = $iscc.Source
+          }
+          & $isccExe "/DAppVersion=${{ needs.meta.outputs.version }}" "/DStageDir=${{ github.workspace }}\stage" "/DOutDir=${{ github.workspace }}\dist" packaging\windows\installer.iss
+      - name: Build MSI installer (WiX)
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 4.*
+          $env:Path += ";$env:USERPROFILE\.dotnet\tools"
+          wix build packaging\windows\installer.wxs `
+            -d "Version=${{ needs.meta.outputs.version }}" `
+            -d "StageDir=${{ github.workspace }}\stage" `
+            -arch x64 `
+            -o "dist\librequake-rs-${{ needs.meta.outputs.version }}-windows-x86_64.msi"
+      - name: Upload Windows installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: |
+            dist/*.exe
+            dist/*.msi
+
+  package-linux-x86_64:
+    needs: [meta, fetch-librequake]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - name: Install Linux build & packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libudev-dev libxkbcommon-dev \
+            libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libvulkan-dev mesa-vulkan-drivers pkg-config \
+            rpm
+          sudo apt-get install -y flatpak flatpak-builder elfutils
+      - name: Build release binary (Linux x86_64)
+        run: cargo build --release --bin librequake-rs --target x86_64-unknown-linux-gnu
+      - name: Download bundled LibreQuake assets
+        uses: actions/download-artifact@v4
+        with:
+          name: librequake-base
+          path: stage/assets/librequake
+      - name: Stage Linux x86_64 files
+        run: |
+          mkdir -p stage/scripts dist
+          cp target/x86_64-unknown-linux-gnu/release/librequake-rs stage/
+          chmod 0755 stage/librequake-rs
+          cp scripts/fetch_assets.sh stage/scripts/
+          chmod 0755 stage/scripts/fetch_assets.sh
+          cp README.md LICENSE THIRD_PARTY_NOTICES.md stage/
+          cp assets/icons/librequake-rs.desktop assets/icons/librequake-rs.png assets/icons/librequake-rs-256.png stage/
+      - name: Build tar.gz archive
+        run: |
+          VER="${{ needs.meta.outputs.version }}"
+          PKG="librequake-rs-${VER}-linux-x86_64"
+          mkdir -p "${PKG}"
+          cp -r stage/* "${PKG}/"
+          tar -czf "dist/${PKG}.tar.gz" "${PKG}"
+      - name: Build DEB package
+        run: |
+          VER="${{ needs.meta.outputs.version }}"
+          DEB="deb-root"
+          mkdir -p "${DEB}/DEBIAN" \
+            "${DEB}/usr/bin" \
+            "${DEB}/usr/share/librequake-rs/scripts" \
+            "${DEB}/usr/share/applications" \
+            "${DEB}/usr/share/icons/hicolor/512x512/apps" \
+            "${DEB}/usr/share/icons/hicolor/256x256/apps"
+          cat > "${DEB}/DEBIAN/control" <<EOF
+          Package: librequake-rs
+          Version: ${VER}
+          Section: games
+          Priority: optional
+          Architecture: amd64
+          Depends: libasound2 | libasound2t64, libudev1, libxkbcommon0, mesa-vulkan-drivers | libvulkan1
+          Maintainer: librequake-rs contributors <https://github.com/felipezbofh/Quake_Rust>
+          Description: GPU-offloaded cross-platform Quake runtime in Rust
+          EOF
+          install -m 0755 stage/librequake-rs "${DEB}/usr/bin/librequake-rs"
+          install -m 0755 stage/scripts/fetch_assets.sh "${DEB}/usr/share/librequake-rs/scripts/fetch_assets.sh"
+          install -m 0644 stage/README.md stage/LICENSE stage/THIRD_PARTY_NOTICES.md "${DEB}/usr/share/librequake-rs/"
+          install -m 0644 stage/librequake-rs.desktop "${DEB}/usr/share/applications/librequake-rs.desktop"
+          install -m 0644 stage/librequake-rs.png "${DEB}/usr/share/icons/hicolor/512x512/apps/librequake-rs.png"
+          install -m 0644 stage/librequake-rs-256.png "${DEB}/usr/share/icons/hicolor/256x256/apps/librequake-rs.png"
+          mkdir -p "${DEB}/usr/share/librequake-rs/assets"
+          cp -r stage/assets/librequake "${DEB}/usr/share/librequake-rs/assets/librequake"
+          dpkg-deb --build --root-owner-group "${DEB}" "dist/librequake-rs_${VER}_amd64.deb"
+      - name: Build RPM package
+        run: |
+          VER="${{ needs.meta.outputs.version }}"
+          mkdir -p "${HOME}/rpmbuild/"{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          rpmbuild -bb \
+            --define "_topdir ${HOME}/rpmbuild" \
+            --define "pkg_version ${VER}" \
+            --define "stage_dir ${GITHUB_WORKSPACE}/stage" \
+            packaging/linux/librequake-rs.spec
+          cp "${HOME}/rpmbuild/RPMS/x86_64/"*.rpm dist/
+      - name: Build Flatpak bundle
+        run: |
+          VER="${{ needs.meta.outputs.version }}"
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
+          sed 's/^Icon=librequake-rs$/Icon=io.github.felipezbofh.librequake_rs/' \
+            stage/librequake-rs.desktop > stage/io.github.felipezbofh.librequake_rs.desktop
+          mkdir -p flatpak-work
+          cp packaging/linux/io.github.felipezbofh.librequake_rs.yml flatpak-work/
+          cp -r stage flatpak-work/stage
+          cd flatpak-work
+          flatpak-builder --user --force-clean --repo=repo build-dir io.github.felipezbofh.librequake_rs.yml
+          flatpak build-bundle repo "${GITHUB_WORKSPACE}/dist/librequake-rs-${VER}-linux-x86_64.flatpak" io.github.felipezbofh.librequake_rs
+      - name: Upload Linux x86_64 packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
+            dist/*.flatpak
+
+  package-linux-pi-arm64:
+    needs: [meta, fetch-librequake]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+      - name: Install ARM64 cross toolchain and dev libs
+        run: |
+          sudo dpkg --add-architecture arm64
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross pkg-config \
+            libasound2-dev:arm64 libudev-dev:arm64
+      - name: Build release binary (Raspberry Pi ARM64)
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+          AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
+          PKG_CONFIG_ALLOW_CROSS: "1"
+          PKG_CONFIG_PATH: /usr/lib/aarch64-linux-gnu/pkgconfig
+        run: cargo build --release --bin librequake-rs --target aarch64-unknown-linux-gnu
+      - name: Download bundled LibreQuake assets
+        uses: actions/download-artifact@v4
+        with:
+          name: librequake-base
+          path: stage/assets/librequake
+      - name: Stage Raspberry Pi ARM64 files
+        run: |
+          mkdir -p stage/scripts dist
+          cp target/aarch64-unknown-linux-gnu/release/librequake-rs stage/
+          chmod 0755 stage/librequake-rs
+          cp scripts/fetch_assets.sh stage/scripts/
+          chmod 0755 stage/scripts/fetch_assets.sh
+          cp README.md LICENSE THIRD_PARTY_NOTICES.md stage/
+          cp assets/icons/librequake-rs.desktop assets/icons/librequake-rs.png assets/icons/librequake-rs-256.png stage/
+      - name: Build tar.gz archive (Raspberry Pi ARM64)
+        run: |
+          VER="${{ needs.meta.outputs.version }}"
+          PKG="librequake-rs-${VER}-raspberrypi-arm64"
+          mkdir -p "${PKG}"
+          cp -r stage/* "${PKG}/"
+          tar -czf "dist/${PKG}.tar.gz" "${PKG}"
+      - name: Build DEB package (Raspberry Pi ARM64)
+        run: |
+          VER="${{ needs.meta.outputs.version }}"
+          DEB="deb-pi-root"
+          mkdir -p "${DEB}/DEBIAN" \
+            "${DEB}/usr/bin" \
+            "${DEB}/usr/share/librequake-rs/scripts" \
+            "${DEB}/usr/share/applications" \
+            "${DEB}/usr/share/icons/hicolor/512x512/apps" \
+            "${DEB}/usr/share/icons/hicolor/256x256/apps"
+          cat > "${DEB}/DEBIAN/control" <<EOF
+          Package: librequake-rs
+          Version: ${VER}
+          Section: games
+          Priority: optional
+          Architecture: arm64
+          Depends: libasound2 | libasound2t64, libudev1, libxkbcommon0, mesa-vulkan-drivers | libvulkan1
+          Maintainer: librequake-rs contributors <https://github.com/felipezbofh/Quake_Rust>
+          Description: GPU-offloaded cross-platform Quake runtime in Rust (Raspberry Pi ARM64)
+          EOF
+          install -m 0755 stage/librequake-rs "${DEB}/usr/bin/librequake-rs"
+          install -m 0755 stage/scripts/fetch_assets.sh "${DEB}/usr/share/librequake-rs/scripts/fetch_assets.sh"
+          install -m 0644 stage/README.md stage/LICENSE stage/THIRD_PARTY_NOTICES.md "${DEB}/usr/share/librequake-rs/"
+          install -m 0644 stage/librequake-rs.desktop "${DEB}/usr/share/applications/librequake-rs.desktop"
+          install -m 0644 stage/librequake-rs.png "${DEB}/usr/share/icons/hicolor/512x512/apps/librequake-rs.png"
+          install -m 0644 stage/librequake-rs-256.png "${DEB}/usr/share/icons/hicolor/256x256/apps/librequake-rs.png"
+          mkdir -p "${DEB}/usr/share/librequake-rs/assets"
+          cp -r stage/assets/librequake "${DEB}/usr/share/librequake-rs/assets/librequake"
+          dpkg-deb --build --root-owner-group "${DEB}" "dist/librequake-rs_${VER}_arm64.deb"
+      - name: Upload Raspberry Pi ARM64 packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: raspberrypi-arm64
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+
+  package-macos:
+    needs: [meta, fetch-librequake]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - name: Build release binary (macOS ARM64)
+        run: cargo build --release --bin librequake-rs --target aarch64-apple-darwin
+      - name: Download bundled LibreQuake assets
+        uses: actions/download-artifact@v4
+        with:
+          name: librequake-base
+          path: stage/assets/librequake
+      - name: Assemble app bundle, sign, and create DMG + ZIP
+        env:
+          VER: ${{ needs.meta.outputs.version }}
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          APP="librequake-rs.app"
+          mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources/scripts" dist
+          cp target/aarch64-apple-darwin/release/librequake-rs "${APP}/Contents/MacOS/librequake-rs"
+          chmod 0755 "${APP}/Contents/MacOS/librequake-rs"
+          sed "s/@VERSION@/${VER}/g" packaging/macos/Info.plist.in > "${APP}/Contents/Info.plist"
+          cp assets/icons/librequake-rs.icns "${APP}/Contents/Resources/librequake-rs.icns"
+          cp scripts/fetch_assets.sh "${APP}/Contents/Resources/scripts/fetch_assets.sh"
+          chmod 0755 "${APP}/Contents/Resources/scripts/fetch_assets.sh"
+          cp README.md LICENSE THIRD_PARTY_NOTICES.md "${APP}/Contents/Resources/"
+          mkdir -p "${APP}/Contents/Resources/assets"
+          cp -R stage/assets/librequake "${APP}/Contents/Resources/assets/librequake"
+
+          if [[ -n "${APPLE_CERTIFICATE_BASE64}" && -n "${APPLE_SIGNING_IDENTITY}" ]]; then
+            echo "Signing with Developer ID certificate..."
+            KEYCHAIN="${RUNNER_TEMP}/build.keychain-db"
+            CERT_PATH="${RUNNER_TEMP}/cert.p12"
+            echo "${APPLE_CERTIFICATE_BASE64}" | base64 --decode > "${CERT_PATH}"
+            security create-keychain -p "buildpass" "${KEYCHAIN}"
+            security set-keychain-settings -lut 21600 "${KEYCHAIN}"
+            security unlock-keychain -p "buildpass" "${KEYCHAIN}"
+            security import "${CERT_PATH}" -k "${KEYCHAIN}" -P "${APPLE_CERTIFICATE_PASSWORD}" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "buildpass" "${KEYCHAIN}"
+            security list-keychains -d user -s "${KEYCHAIN}" login.keychain-db
+            codesign --force --deep --options runtime --timestamp --sign "${APPLE_SIGNING_IDENTITY}" "${APP}"
+          else
+            echo "No Apple Developer ID secrets configured; applying ad-hoc signature..."
+            codesign --force --deep --sign - "${APP}"
+          fi
+          codesign --verify --deep --strict "${APP}"
+
+          # Build ZIP archive preserving resource forks & signatures
+          ditto -c -k --sequesterRsrc --keepParent "${APP}" "dist/librequake-rs-${VER}-macos-arm64.zip"
+
+          # Build DMG with /Applications drag-and-drop symlink
+          mkdir -p dmg-stage
+          cp -R "${APP}" dmg-stage/
+          ln -s /Applications dmg-stage/Applications
+          hdiutil create \
+            -volname "librequake-rs ${VER}" \
+            -srcfolder dmg-stage \
+            -ov -format UDZO \
+            "dist/librequake-rs-${VER}-macos-arm64.dmg"
+
+          # Notarize & staple DMG if Apple credentials are configured
+          if [[ -n "${APPLE_CERTIFICATE_BASE64}" && -n "${APPLE_SIGNING_IDENTITY}" && -n "${APPLE_ID}" && -n "${APPLE_TEAM_ID}" && -n "${APPLE_APP_PASSWORD}" ]]; then
+            echo "Submitting DMG for Apple notarization..."
+            xcrun notarytool submit "dist/librequake-rs-${VER}-macos-arm64.dmg" \
+              --apple-id "${APPLE_ID}" \
+              --team-id "${APPLE_TEAM_ID}" \
+              --password "${APPLE_APP_PASSWORD}" \
+              --wait
+            xcrun stapler staple "dist/librequake-rs-${VER}-macos-arm64.dmg"
+          fi
+      - name: Upload macOS packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: |
+            dist/*.dmg
+            dist/*.zip
+
+  publish-release:
+    needs: [meta, package-windows, package-linux-x86_64, package-linux-pi-arm64, package-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows packages
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-x86_64
+          path: release-files
+      - name: Download Linux x86_64 packages
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-x86_64
+          path: release-files
+      - name: Download Raspberry Pi ARM64 packages
+        uses: actions/download-artifact@v4
+        with:
+          name: raspberrypi-arm64
+          path: release-files
+      - name: Download macOS ARM64 packages
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-arm64
+          path: release-files
+      - name: Generate SHA-256 checksums
+        run: |
+          cd release-files
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.meta.outputs.tag }}
+          name: "librequake-rs ${{ needs.meta.outputs.tag }}"
+          generate_release_notes: true
+          files: release-files/*
+          body: |
+            ## Packages Included
+            - **Windows (`x86_64`):** `.exe` installer (Inno Setup) and `.msi` installer (WiX)
+            - **Linux (`x86_64`):** `.flatpak`, `.rpm`, `.deb`, and `.tar.gz`
+            - **Raspberry Pi OS (`arm64`):** `.deb` and `.tar.gz`
+            - **macOS (`arm64` Apple Silicon):** `.dmg` and `.zip`
+            - **Checksums:** `SHA256SUMS.txt`
+
+            ## Map Assets
+            **LibreQuake `v0.10-beta`** open base assets (`pak0.pak`, `pak1.pak`, looping Ogg Vorbis music, and license notices) are **bundled directly inside every release package** for instant offline play.
+
+            Optional community map packs (**Quake Mirrored v1.1**, **MC Quake Retrojam 3**, **MC Quake 30th Jam**) are not bundled and can be downloaded on demand from the in-game Title Menu (**`DOWNLOAD MAP PACKS`**) or via `--fetch-assets` into your writable per-user data directory.
+
+            For offline setup, the manual fetch scripts remain included:
+            - **macOS / Linux / Raspberry Pi:** `./scripts/fetch_assets.sh`
+            - **Windows (PowerShell):** `.\scripts\fetch_assets.ps1`
+
+            See `THIRD_PARTY_NOTICES.md` for full licensing and attribution details.
+
+            ## macOS Gatekeeper Note
+            If this release was built without an Apple Developer ID signature, macOS may quarantine the downloaded app. Clear the quarantine flag before launching:
+            ```bash
+            xattr -dr com.apple.quarantine "/Applications/librequake-rs.app"
+            # If macOS blocks opening the .dmg itself:
+            xattr -dr com.apple.quarantine ~/Downloads/librequake-rs-${{ needs.meta.outputs.version }}-macos-arm64.dmg
+            ```

@@ -1,0 +1,33 @@
+app-id: io.github.felipezbofh.librequake_rs
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: librequake-rs
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --device=all
+  - --socket=pulseaudio
+  - --share=network
+  - --filesystem=home
+
+modules:
+  - name: librequake-rs
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 librequake-rs /app/bin/librequake-rs
+      - install -Dm755 scripts/fetch_assets.sh /app/share/librequake-rs/scripts/fetch_assets.sh
+      - install -Dm644 README.md /app/share/librequake-rs/README.md
+      - install -Dm644 LICENSE /app/share/librequake-rs/LICENSE
+      - install -Dm644 THIRD_PARTY_NOTICES.md /app/share/librequake-rs/THIRD_PARTY_NOTICES.md
+      - install -Dm644 io.github.felipezbofh.librequake_rs.desktop /app/share/applications/io.github.felipezbofh.librequake_rs.desktop
+      - install -Dm644 librequake-rs.png /app/share/icons/hicolor/512x512/apps/io.github.felipezbofh.librequake_rs.png
+      - install -Dm644 librequake-rs-256.png /app/share/icons/hicolor/256x256/apps/io.github.felipezbofh.librequake_rs.png
+      - mkdir -p /app/share/librequake-rs/assets
+      - cp -r assets/librequake /app/share/librequake-rs/assets/librequake
+    sources:
+      - type: dir
+        path: stage

@@ -1,0 +1,11 @@
+[package]
+name = "lq-bsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+lq-pak.workspace = true

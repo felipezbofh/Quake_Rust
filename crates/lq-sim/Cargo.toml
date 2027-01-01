@@ -1,0 +1,16 @@
+[package]
+name = "lq-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lq-core.workspace = true
+lq-bsp.workspace = true
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+lq-pak.workspace = true

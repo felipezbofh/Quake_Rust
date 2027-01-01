@@ -1,0 +1,7 @@
+/target
+/assets/librequake/
+/assets/mc_q30th_jam/*.zip
+/assets/quake_mirrored/*.zip
+/assets/mc_retrojam3/*.zip
+*.sav
+.DS_Store

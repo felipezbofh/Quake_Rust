@@ -1,0 +1,11 @@
+[package]
+name = "lq-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lq-pak.workspace = true
+cpal.workspace = true
+lewton.workspace = true
+tracing.workspace = true

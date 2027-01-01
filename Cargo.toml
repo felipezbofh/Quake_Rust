@@ -1,0 +1,55 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/lq-core",
+    "crates/lq-pak",
+    "crates/lq-bsp",
+    "crates/lq-qc",
+    "crates/lq-sim",
+    "crates/lq-gpu",
+    "crates/lq-audio",
+    "crates/lq-input",
+    "crates/lq-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+
+[workspace.dependencies]
+wgpu = "24"
+winit = "0.30"
+pollster = "0.4"
+bytemuck = { version = "1", features = ["derive"] }
+glam = "0.29"
+image = { version = "0.25", default-features = false, features = ["png"] }
+gilrs = "0.11"
+cpal = "0.15"
+lewton = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
+hex = "0.4"
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+serde_json = "1"
+dirs = "5"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow = "1"
+thiserror = "2"
+ureq = { version = "2", default-features = false, features = ["tls"] }
+lq-core = { path = "crates/lq-core" }
+lq-pak = { path = "crates/lq-pak" }
+lq-bsp = { path = "crates/lq-bsp" }
+lq-qc = { path = "crates/lq-qc" }
+lq-sim = { path = "crates/lq-sim" }
+lq-gpu = { path = "crates/lq-gpu" }
+lq-audio = { path = "crates/lq-audio" }
+lq-input = { path = "crates/lq-input" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

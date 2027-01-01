@@ -1,0 +1,35 @@
+[package]
+name = "lq-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "librequake-rs"
+path = "src/main.rs"
+
+[dependencies]
+lq-core.workspace = true
+lq-pak.workspace = true
+lq-bsp.workspace = true
+lq-qc.workspace = true
+lq-sim.workspace = true
+lq-gpu.workspace = true
+lq-audio.workspace = true
+lq-input.workspace = true
+winit.workspace = true
+clap.workspace = true
+image.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+ureq.workspace = true
+dirs.workspace = true
+zip.workspace = true
+sha2.workspace = true
+hex.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", features = ["NSData"] }
+objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSImage"] }

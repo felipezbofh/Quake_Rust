@@ -1,0 +1,18 @@
+[package]
+name = "lq-gpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lq-core.workspace = true
+lq-pak.workspace = true
+lq-bsp.workspace = true
+lq-sim.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+pollster.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
