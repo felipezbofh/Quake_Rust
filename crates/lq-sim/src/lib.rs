@@ -764,11 +764,48 @@ impl QuakeSim {
         true
     }
 
+    /// Read-only hull-0 point contents (`-1`=empty, `-2`=solid, `-3`=water, `-4`=slime, `-5`=lava).
+    pub fn point_contents(&self, p: [f32; 3]) -> i32 {
+        self.map.hull_point_contents(0, 0, p)
+    }
+
+    /// True if `p` (or the player's feet just below `p`) sits in slime or lava.
+    pub fn is_hazardous(&self, p: [f32; 3]) -> bool {
+        matches!(self.point_contents(p), -4 | -5)
+            || matches!(self.point_contents([p[0], p[1], p[2] - 20.0]), -4 | -5)
+    }
+
     /// Airtight 3-layer player solidity test:
     /// 1) World hull 1 clipnodes (standard pre-expanded player hull)
     /// 2) Solid brush entities (`func_wall`, `func_door`, `func_plat`, `func_button`, `func_train`)
     /// 3) Inset hull 0 safety envelope (catches degenerate/missing clipnode seams without false positives)
     pub fn is_solid(&self, p: [f32; 3]) -> bool {
+        self.is_solid_with_mode(p, false)
+    }
+
+    /// Passability test for navigation graphs: identical to `!self.is_solid(p)` except
+    /// unlocked doors/plats (auto-open or triggered by a button/trigger) are treated as passable.
+    pub fn is_passable_for_nav(&self, p: [f32; 3]) -> bool {
+        !self.is_solid_with_mode(p, true)
+    }
+
+    fn is_brush_openable_for_nav(&self, b: &BrushEntityState) -> bool {
+        if !matches!(b.classname.as_str(), "func_door" | "func_plat") {
+            return false;
+        }
+        if !b.lock_message.is_empty() {
+            return false;
+        }
+        if b.targetname.is_empty() {
+            return true;
+        }
+        self.brushes.iter().any(|other| {
+            matches!(other.classname.as_str(), "func_button" | "trigger_once" | "trigger_multiple")
+                && other.target == b.targetname
+        })
+    }
+
+    fn is_solid_with_mode(&self, p: [f32; 3], ignore_openable_doors: bool) -> bool {
         // Layer 1: world hull 1.
         if is_solid_contents(self.map.hull_point_contents(1, 0, p)) {
             return true;
@@ -779,6 +816,9 @@ impl QuakeSim {
                 b.classname.as_str(),
                 "func_wall" | "func_door" | "func_door_secret" | "func_plat" | "func_button" | "func_train"
             ) {
+                continue;
+            }
+            if ignore_openable_doors && self.is_brush_openable_for_nav(b) {
                 continue;
             }
             let lp = [p[0] - b.offset[0], p[1] - b.offset[1], p[2] - b.offset[2]];
@@ -816,6 +856,102 @@ impl QuakeSim {
             }
         }
         false
+    }
+
+    /// Find the player-origin standing Z (or swimmable water Z) near `(x, y)` below `start_z + 24.0`.
+    pub fn nav_floor_z(&self, x: f32, y: f32, start_z: f32, max_drop: f32) -> Option<f32> {
+        let top = start_z + 24.0;
+        let bottom = start_z - max_drop;
+        let mut z = top;
+        let mut last_passable: Option<f32> = None;
+
+        while z >= bottom {
+            let step = if start_z - z > 128.0 { 8.0 } else { 4.0 };
+            let pt = [x, y, z];
+            if self.is_passable_for_nav(pt) {
+                last_passable = Some(z);
+                z -= step;
+            } else {
+                if let Some(lz) = last_passable {
+                    return if self.is_hazardous([x, y, lz]) { None } else { Some(lz) };
+                }
+                z -= step;
+            }
+        }
+
+        // Deep swimmable water: keep player near the starting Z so they can swim across/out.
+        if let Some(lz) = last_passable {
+            let water_z = start_z.clamp(bottom, top);
+            if self.point_contents([x, y, water_z]) == -3 && !self.is_hazardous([x, y, water_z]) && self.is_passable_for_nav([x, y, water_z]) {
+                return Some(water_z);
+            }
+            if self.point_contents([x, y, lz]) == -3 && !self.is_hazardous([x, y, lz]) {
+                return Some(lz);
+            }
+        }
+        None
+    }
+
+    /// True if `p` is within `44.0` units of an unlocked door/plat that is actively sliding open.
+    pub fn door_opening_near(&self, p: [f32; 3]) -> bool {
+        for b in &self.brushes {
+            if !matches!(b.classname.as_str(), "func_door" | "func_plat") || !b.open || !b.lock_message.is_empty() {
+                continue;
+            }
+            let diff = [
+                b.target_offset[0] - b.offset[0],
+                b.target_offset[1] - b.offset[1],
+                b.target_offset[2] - b.offset[2],
+            ];
+            let rem = (diff[0] * diff[0] + diff[1] * diff[1] + diff[2] * diff[2]).sqrt();
+            if rem <= 2.0 {
+                continue;
+            }
+            let bx0 = b.mins[0] + b.offset[0] - 44.0;
+            let bx1 = b.maxs[0] + b.offset[0] + 44.0;
+            let by0 = b.mins[1] + b.offset[1] - 44.0;
+            let by1 = b.maxs[1] + b.offset[1] + 44.0;
+            let bz0 = b.mins[2] + b.offset[2] - 44.0;
+            let bz1 = b.maxs[2] + b.offset[2] + 44.0;
+            if p[0] >= bx0 && p[0] <= bx1 && p[1] >= by0 && p[1] <= by1 && p[2] >= bz0 && p[2] <= bz1 {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Return `(trigger_center, dest_origin)` pairs for all active `trigger_teleport` brushes.
+    pub fn teleport_links(&self) -> Vec<([f32; 3], [f32; 3])> {
+        let mut out = Vec::new();
+        for b in &self.brushes {
+            if b.classname == "trigger_teleport" && !b.target.is_empty() {
+                if let Some(&(dest, _)) = self.teleport_dests.get(&b.target) {
+                    let center = [
+                        (b.mins[0] + b.maxs[0]) * 0.5,
+                        (b.mins[1] + b.maxs[1]) * 0.5,
+                        (b.mins[2] + b.maxs[2]) * 0.5,
+                    ];
+                    out.push((center, dest));
+                }
+            }
+        }
+        out
+    }
+
+    /// Return `(brush_center, target)` pairs for unpressed `func_button` and `trigger_once` brushes.
+    pub fn button_targets(&self) -> Vec<([f32; 3], String)> {
+        let mut out = Vec::new();
+        for b in &self.brushes {
+            if matches!(b.classname.as_str(), "func_button" | "trigger_once") && !b.open && !b.target.is_empty() {
+                let center = [
+                    (b.mins[0] + b.maxs[0]) * 0.5,
+                    (b.mins[1] + b.maxs[1]) * 0.5,
+                    (b.mins[2] + b.maxs[2]) * 0.5,
+                ];
+                out.push((center, b.target.clone()));
+            }
+        }
+        out
     }
 
     fn hits_monster(&self, p: [f32; 3], cur: [f32; 3]) -> bool {
@@ -913,7 +1049,23 @@ impl QuakeSim {
         self.player.in_water = matches!(waist_c, -3 | -4 | -5);
         self.player.eye_in_water = matches!(eye_c, -3 | -4 | -5);
 
-        if self.player.on_ground && !self.player.in_water {
+        if self.player.in_water {
+            // Classic Quake water acceleration (`SV_WaterMove`) so players can wade/swim out smoothly.
+            let spd = vel.length();
+            if spd > 1.0 {
+                let drop = spd * 4.0 * dt;
+                let new_spd = (spd - drop).max(0.0) / spd;
+                vel *= new_spd;
+            } else {
+                vel = Vec3::ZERO;
+            }
+            let wish_speed = wish_len * MAX_SPEED * 0.78;
+            let add_speed = wish_speed - vel.dot(wish_dir);
+            if add_speed > 0.0 {
+                let accel = (4.0 * wish_speed * dt).min(add_speed);
+                vel += wish_dir * accel;
+            }
+        } else if self.player.on_ground {
             // Quake friction.
             let spd = vel.length();
             if spd > 1.0 {
@@ -946,7 +1098,6 @@ impl QuakeSim {
             } else {
                 vel.z = (vel.z - GRAVITY * 0.12 * dt).max(-120.0);
             }
-            vel *= 0.94;
         } else {
             if (cmd.buttons & buttons::BT_JUMP) != 0 && self.player.on_ground {
                 vel.z = JUMP_VELOCITY;
@@ -971,7 +1122,7 @@ impl QuakeSim {
                 let cand = [pos[0] + sx, pos[1], pos[2]];
                 if !self.is_solid(cand) && !self.hits_monster(cand, pos) {
                     pos = cand;
-                } else if self.player.on_ground
+                } else if (self.player.on_ground || self.player.in_water)
                     && !self.is_solid([pos[0], pos[1], pos[2] + STEP_HEIGHT])
                     && !self.is_solid([cand[0], cand[1], pos[2] + STEP_HEIGHT])
                     && self.is_solid([cand[0], cand[1], pos[2] + STEP_HEIGHT - 22.0])
@@ -999,7 +1150,7 @@ impl QuakeSim {
                 let cand = [pos[0], pos[1] + sy, pos[2]];
                 if !self.is_solid(cand) && !self.hits_monster(cand, pos) {
                     pos = cand;
-                } else if self.player.on_ground
+                } else if (self.player.on_ground || self.player.in_water)
                     && !self.is_solid([pos[0], pos[1], pos[2] + STEP_HEIGHT])
                     && !self.is_solid([cand[0], cand[1], pos[2] + STEP_HEIGHT])
                     && self.is_solid([cand[0], cand[1], pos[2] + STEP_HEIGHT - 22.0])
@@ -2400,5 +2551,37 @@ mod tests {
                 assert!(lq_pak::WavSound::parse(&bytes).is_some(), "failed to parse {pwav}");
             }
         }
+    }
+
+    #[test]
+    fn water_move_accelerates_and_steps_out_of_shallow_water() {
+        let base = std::path::Path::new("../../assets/librequake");
+        if !base.is_dir() {
+            return;
+        }
+        let vfs = lq_pak::Vfs::open_standard(base, None).expect("open librequake");
+        let Some(raw) = vfs.read("maps/lq_e0m1.bsp") else {
+            return;
+        };
+        let bsp = lq_bsp::BspMap::parse("lq_e0m1", &raw, None).expect("parse lq_e0m1");
+        let mut sim = QuakeSim::new(bsp, 1);
+        // `lq_e0m1` drops from its elevated spawn shaft into the starting water pool.
+        let mut saw_water = false;
+        for _ in 0..90 {
+            sim.tick(MoveCmd::default());
+            if sim.player.in_water || sim.point_contents(sim.player.origin) == -3 {
+                saw_water = true;
+                break;
+            }
+        }
+        assert!(saw_water, "expected player to drop into water in lq_e0m1 (origin={:?}, contents={})", sim.player.origin, sim.point_contents(sim.player.origin));
+        let p0 = sim.player.origin;
+        // Move forward smoothly for 2 seconds and confirm real water movement achieves substantial distance.
+        for _ in 0..144 {
+            sim.tick(MoveCmd { forward: 1.0, ..Default::default() });
+        }
+        let p1 = sim.player.origin;
+        let dist = ((p1[0] - p0[0]).powi(2) + (p1[1] - p0[1]).powi(2)).sqrt();
+        assert!(dist > 100.0, "expected water movement in lq_e0m1 to exceed 100u, got {dist:.1}");
     }
 }
